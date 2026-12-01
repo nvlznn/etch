@@ -21,10 +21,11 @@ struct CheckInView: View {
     @State private var displayOrder: [PersistentIdentifier] = []
     /// Counts the places a dragged tile has moved through, for a tick of haptic feedback each time.
     @State private var moves = 0
-    /// How big one tile is, so a drag can tell whether it's held over a tile's middle.
+    /// How big one tile is, so a drag can work out which slot of the grid it's held over.
     @State private var tileSize: CGSize = .zero
-    /// When the last tile moved, so the tiles can settle before the next move.
-    @State private var lastMove = Date.distantPast
+
+    private static let columnSpacing: CGFloat = 12
+    private static let rowSpacing: CGFloat = 14
 
     var body: some View {
         NavigationStack {
@@ -38,7 +39,7 @@ struct CheckInView: View {
                         .padding(.top, 4)
                         .padding(.bottom, 8)
 
-                    LazyVGrid(columns: columns, spacing: 14) {
+                    LazyVGrid(columns: columns, spacing: Self.rowSpacing) {
                         ForEach(orderedHabits) { habit in
                             HabitTile(
                                 habit: habit,
@@ -48,21 +49,20 @@ struct CheckInView: View {
                             .onGeometryChange(for: CGSize.self, of: \.size) { tileSize = $0 }
                             .onDrag {
                                 dragging = habit
-                                displayOrder = habits.map(\.persistentModelID)
-                                lastMove = .distantPast
+                                displayOrder = orderedHabits.map(\.persistentModelID)
                                 return NSItemProvider(object: habit.name as NSString)
                             }
-                            .onDrop(of: [.text], delegate: TileDropDelegate(
-                                target: habit, habits: habits, tileSize: tileSize, order: $displayOrder,
-                                dragging: $dragging, moves: $moves, lastMove: $lastMove
-                            ))
                         }
                     }
-                    // Dropping in a gap between tiles ends the drag where the tile already is.
-                    .onDrop(of: [.text], isTargeted: nil) { _ in
-                        finishDrag()
-                        return true
-                    }
+                    // One drop target for the whole grid, which works out the slot under the finger
+                    // from the grid's fixed layout rather than from tiles that are still sliding.
+                    .onDrop(of: [.text], delegate: GridDropDelegate(
+                        layout: TileReorder.Layout(
+                            columns: columnCount, tileSize: tileSize,
+                            spacing: CGSize(width: Self.columnSpacing, height: Self.rowSpacing)
+                        ),
+                        order: $displayOrder, dragging: $dragging, moves: $moves, finish: finishDrag
+                    ))
                     .sensoryFeedback(.selection, trigger: moves)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -97,18 +97,25 @@ struct CheckInView: View {
         }
     }
 
-    private var columns: [GridItem] {
-        // Three small tiles across; fewer as the text grows.
-        let count = switch dynamicTypeSize {
+    /// Three small tiles across; fewer as the text grows.
+    private var columnCount: Int {
+        switch dynamicTypeSize {
         case ...DynamicTypeSize.large: 3
         case ...DynamicTypeSize.xxxLarge: 2
         default: 1
         }
-        return Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: Self.columnSpacing), count: columnCount)
     }
 
     private var orderedHabits: [Habit] {
-        guard !displayOrder.isEmpty else { return habits }
+        // Sorted here too: right after a drop the query may not have picked up the new
+        // `sortOrder` yet, and the tiles would flash back to the old order.
+        guard !displayOrder.isEmpty else {
+            return habits.sorted { ($0.sortOrder, $0.createdAt) < ($1.sortOrder, $1.createdAt) }
+        }
         return habits.sorted {
             (displayOrder.firstIndex(of: $0.persistentModelID) ?? Int.max) <
             (displayOrder.firstIndex(of: $1.persistentModelID) ?? Int.max)
@@ -124,34 +131,53 @@ struct CheckInView: View {
     }
 }
 
-/// When a dragged tile held at a point inside another tile should take that tile's place.
+/// Where a dragged tile belongs in the Check-In grid.
 nonisolated enum TileReorder {
-    /// Only the middle of a tile counts. A move shuffles every tile after it, so a tile near the
-    /// edge ends up under the finger and moves the dragged one straight back, again and again.
+    /// The grid's fixed layout: slots don't move while tiles animate between them.
+    struct Layout: Equatable {
+        var columns: Int
+        var tileSize: CGSize
+        /// Between columns (width) and between rows (height).
+        var spacing: CGSize
+    }
+
+    /// The slot held at `location`, a point in the grid's own coordinates, or `nil` when the
+    /// finger is over a gap, past the last tile, or near a slot's edge.
+    ///
+    /// Worked out from the layout, not from whichever tile is under the finger: tiles are still
+    /// sliding after a move, and the one passing underneath would pull the dragged tile back. In
+    /// the layout the dragged tile takes the held slot at once, so holding still never moves it
+    /// again.
+    static func slot(at location: CGPoint, in layout: Layout, count: Int) -> Int? {
+        let tile = layout.tileSize
+        guard layout.columns > 0, tile.width > 0, tile.height > 0, location.x >= 0, location.y >= 0 else { return nil }
+        let pitchX = tile.width + layout.spacing.width
+        let pitchY = tile.height + layout.spacing.height
+        let column = Int(location.x / pitchX)
+        let row = Int(location.y / pitchY)
+        guard column < layout.columns else { return nil }
+        let index = row * layout.columns + column
+        guard index < count else { return nil }
+        let inSlot = CGPoint(x: location.x - CGFloat(column) * pitchX, y: location.y - CGFloat(row) * pitchY)
+        return shouldMove(at: inSlot, in: tile) ? index : nil
+    }
+
+    /// Only the middle of a slot counts, so a finger resting on the line between two slots
+    /// doesn't flick the tile between them.
     static func shouldMove(at location: CGPoint, in size: CGSize) -> Bool {
         guard size.width > 0, size.height > 0 else { return true }
         let middle = CGRect(origin: .zero, size: size).insetBy(dx: size.width * 0.2, dy: size.height * 0.2)
         return middle.contains(location)
     }
-
-    /// How long tiles take to settle after a move. Until then they are still sliding under the
-    /// finger, and moving again for the tile that happens to be there would undo the move.
-    static let settleTime: TimeInterval = 0.35
-
-    static func hasSettled(since lastMove: Date, at now: Date = .now) -> Bool {
-        now.timeIntervalSince(lastMove) >= settleTime
-    }
 }
 
-/// Reorders live while a tile is dragged: holding it over the middle of another tile moves it there.
-private struct TileDropDelegate: DropDelegate {
-    let target: Habit
-    let habits: [Habit]
-    let tileSize: CGSize
+/// Reorders live while a tile is dragged: holding it over the middle of a slot moves it there.
+private struct GridDropDelegate: DropDelegate {
+    let layout: TileReorder.Layout
     @Binding var order: [PersistentIdentifier]
     @Binding var dragging: Habit?
     @Binding var moves: Int
-    @Binding var lastMove: Date
+    let finish: () -> Void
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         moveDragged(at: info.location)
@@ -159,27 +185,21 @@ private struct TileDropDelegate: DropDelegate {
     }
 
     private func moveDragged(at location: CGPoint) {
-        guard let dragging, dragging != target,
-              TileReorder.hasSettled(since: lastMove),
-              TileReorder.shouldMove(at: location, in: tileSize),
+        guard let dragging,
               let from = order.firstIndex(of: dragging.persistentModelID),
-              let to = order.firstIndex(of: target.persistentModelID)
+              let to = TileReorder.slot(at: location, in: layout, count: order.count),
+              to != from
         else { return }
         withAnimation(.interactiveSpring(response: 0.32, dampingFraction: 0.82)) {
             order.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
         }
         moves += 1
-        lastMove = .now
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        for (index, id) in order.enumerated() {
-            if let habit = habits.first(where: { $0.persistentModelID == id }) {
-                habit.sortOrder = index
-            }
-        }
-        dragging = nil
-        order = []
+        // A quick flick can let go before an update arrives for where it ended.
+        moveDragged(at: info.location)
+        finish()
         return true
     }
 }
