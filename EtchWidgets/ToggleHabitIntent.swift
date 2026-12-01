@@ -32,6 +32,7 @@ struct ToggleHabitIntent: AppIntent {
         habit.toggle(on: target)
         try context.save()
         Store.noteWidgetEdit()
+        await Reminders.reschedule(in: context)
         return .result()
     }
 }

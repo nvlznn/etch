@@ -54,17 +54,6 @@ struct HabitsProvider: TimelineProvider {
     }
 }
 
-/// Turns a habit's `PersistentIdentifier` into a string an intent parameter can hold, and back.
-enum HabitID {
-    static func encode(_ id: PersistentIdentifier) -> String? {
-        (try? JSONEncoder().encode(id)).flatMap { String(data: $0, encoding: .utf8) }
-    }
-
-    static func decode(_ string: String) -> PersistentIdentifier? {
-        try? JSONDecoder().decode(PersistentIdentifier.self, from: Data(string.utf8))
-    }
-}
-
 extension HabitsEntry {
     /// For the widget gallery and placeholders.
     static var sample: HabitsEntry {

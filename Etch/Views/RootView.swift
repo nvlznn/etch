@@ -77,7 +77,13 @@ struct RootView: View {
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
             refreshToday()
         }
-        .onChange(of: dayEndHour) { _, _ in refreshToday() }
+        .onChange(of: dayEndHour) { _, _ in
+            refreshToday()
+            ReminderSync.shared.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openStartPage)) { _ in
+            section = RootView.startSection
+        }
     }
 
     private func refreshToday() {
@@ -95,7 +101,12 @@ struct RootView: View {
         default: break
         }
         #endif
-        return switch StartPage.saved {
+        return startSection
+    }
+
+    /// The page chosen in Settings, also where a tapped reminder lands.
+    private static var startSection: Section {
+        switch StartPage.saved {
         case .checkIn: .checkIn
         case .log: .log
         }

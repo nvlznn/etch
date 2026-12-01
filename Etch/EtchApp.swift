@@ -4,11 +4,18 @@ import WidgetKit
 
 @main
 struct EtchApp: App {
-    @State private var container = EtchApp.makeContainer()
+    @UIApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @State private var container: ModelContainer
     /// The last widget edit this app has loaded; see `Store.widgetEdit`.
     @State private var seenWidgetEdit = Store.widgetEdit
     @State private var purchases = Purchases()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let container = EtchApp.makeContainer()
+        _container = State(initialValue: container)
+        ReminderSync.shared.container = container
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -27,12 +34,21 @@ struct EtchApp: App {
                 if Store.widgetEdit != seenWidgetEdit {
                     seenWidgetEdit = Store.widgetEdit
                     container = EtchApp.makeContainer()
+                    ReminderSync.shared.container = container
                 }
+                // Catch up on days that passed, a new time zone or a changed day-end hour.
+                ReminderSync.shared.refresh()
             case .background:
                 WidgetCenter.shared.reloadAllTimelines()
+                ReminderSync.shared.scheduleBackgroundRefresh()
             default:
                 break
             }
+        }
+        .backgroundTask(.appRefresh(ReminderSync.refreshTask)) {
+            // Tops up reminders for someone who hasn't opened Etch in a while.
+            await ReminderSync.shared.rescheduleNow()
+            await ReminderSync.shared.scheduleBackgroundRefresh()
         }
     }
 

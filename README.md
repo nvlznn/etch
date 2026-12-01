@@ -6,7 +6,9 @@ today or any earlier day; the Log shows each habit's last 26 weeks as a dot grid
 page has a month calendar for editing its history. Set the weekdays when each habit is due; rest
 days do not break a streak, and neither does a day you skip: long-press a habit to skip it, and it
 turns gray. Archive a habit from its page to take it off Check-In, the Log and the widgets and keep
-its history; archived habits are in Settings. Home Screen widgets in small, medium and large let you
+its history; archived habits are in Settings. Each habit can have a reminder at one time of day on
+its weekdays; it stays quiet on a day already done or skipped, and its Done button checks in from
+the notification. Home Screen widgets in small, medium and large let you
 check in without opening the app. Settings picks whether Etch opens on Check-In or the Log; the
 Log reopens in the 7 Days or 26 Weeks mode it was left in. Habits and check-ins sync through the
 user's private iCloud database. Etch Free keeps up to 3 habits that aren't archived and can't
@@ -23,7 +25,8 @@ Open `Etch.xcodeproj` in Xcode 26 or later and run the **Etch** scheme. Set your
 Signing & Capabilities before running on a device, for both the **Etch** and **EtchWidgets**
 targets. Both need the App Group `group.dev.noky.etch` and CloudKit container
 `iCloud.dev.noky.etch`: the habit store lives in the App Group and syncs through CloudKit on
-signed devices. The app also needs the Remote notifications background mode. The simulator uses a
+signed devices. The app also needs the Remote notifications and Background fetch background modes; the fetch
+tops up habit reminders (`Shared/ReminderPlan.swift` explains why they're scheduled a day at a time). The simulator uses a
 local store so unsigned builds and tests work; verify iCloud sync on two signed devices using the
 same Apple Account. Before an App Store release, promote the CloudKit development schema to
 production in CloudKit Console. On first launch the app copies a store from before the App Group

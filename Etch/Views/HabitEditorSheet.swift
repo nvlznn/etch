@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 enum HabitEditorTarget: Identifiable {
     case new
@@ -10,7 +11,7 @@ enum HabitEditorTarget: Identifiable {
     }
 }
 
-/// Adds a habit or edits its name, note, and scheduled weekdays.
+/// Adds a habit or edits its name, note, scheduled weekdays and reminder.
 ///
 /// Opens at full height so the sheet rises once; a half-height sheet would stop halfway and then
 /// jump again when the keyboard came up.
@@ -19,9 +20,14 @@ struct HabitEditorSheet: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var name: String
     @State private var notes: String
     @State private var weekdays: Int
+    @State private var reminderEnabled: Bool
+    @State private var reminderMinute: Int
+    /// Whether iOS lets Etch notify; `nil` until checked.
+    @State private var notificationsAllowed: Bool?
     @FocusState private var focus: Field?
 
     private enum Field {
@@ -34,10 +40,14 @@ struct HabitEditorSheet: View {
             _name = State(initialValue: habit.name)
             _notes = State(initialValue: habit.notes)
             _weekdays = State(initialValue: habit.weekdays)
+            _reminderEnabled = State(initialValue: habit.reminderEnabled)
+            _reminderMinute = State(initialValue: habit.reminderMinute)
         } else {
             _name = State(initialValue: "")
             _notes = State(initialValue: "")
             _weekdays = State(initialValue: 127)
+            _reminderEnabled = State(initialValue: false)
+            _reminderMinute = State(initialValue: 540)
         }
     }
 
@@ -97,6 +107,8 @@ struct HabitEditorSheet: View {
                     }
                     .padding(16)
                     .graphiteCard()
+
+                    reminderCard
                 }
                 .foregroundStyle(Graphite.textPrimary)
                 .padding(20)
@@ -117,6 +129,64 @@ struct HabitEditorSheet: View {
         .presentationDetents([.large])
         .presentationBackground { GraphiteBackground() }
         .onAppear { focus = .name }
+        .task { await checkNotifications() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from turning notifications on in Settings.
+            if phase == .active { Task { await checkNotifications() } }
+        }
+    }
+
+    private var reminderCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $reminderEnabled.animation()) {
+                Text("Reminder")
+                    .font(.headline)
+            }
+            .onChange(of: reminderEnabled) { _, enabled in
+                guard enabled else { return }
+                focus = nil
+                Task { notificationsAllowed = await Reminders.requestAuthorization() }
+            }
+
+            if reminderEnabled {
+                DatePicker("Time", selection: reminderTime, displayedComponents: .hourAndMinute)
+
+                if notificationsAllowed == false {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Notifications are off for Etch.")
+                            .font(.footnote)
+                            .foregroundStyle(Graphite.textSecondary)
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .graphiteCard()
+    }
+
+    /// `reminderMinute` as a time of day for the picker.
+    private var reminderTime: Binding<Date> {
+        Binding {
+            Calendar.current.date(
+                bySettingHour: reminderMinute / 60, minute: reminderMinute % 60, second: 0, of: .now
+            ) ?? .now
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            reminderMinute = (parts.hour ?? 9) * 60 + (parts.minute ?? 0)
+        }
+    }
+
+    /// A reminder synced on from another device asks for permission here, the first time.
+    private func checkNotifications() async {
+        notificationsAllowed = reminderEnabled
+            ? await Reminders.requestAuthorization()
+            : await Reminders.isAllowed()
     }
 
     private var isNew: Bool {
@@ -130,11 +200,15 @@ struct HabitEditorSheet: View {
             let habit = Habit(name: trimmedName, sortOrder: Habit.nextSortOrder(in: modelContext))
             habit.notes = trimmedNotes
             habit.weekdays = weekdays
+            habit.reminderEnabled = reminderEnabled
+            habit.reminderMinute = reminderMinute
             modelContext.insert(habit)
         case .edit(let habit):
             habit.name = trimmedName
             if habit.notes != trimmedNotes { habit.notes = trimmedNotes }
             if habit.weekdays != weekdays { habit.weekdays = weekdays }
+            if habit.reminderEnabled != reminderEnabled { habit.reminderEnabled = reminderEnabled }
+            if habit.reminderMinute != reminderMinute { habit.reminderMinute = reminderMinute }
         }
         dismiss()
     }

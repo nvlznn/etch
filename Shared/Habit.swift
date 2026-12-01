@@ -14,6 +14,11 @@ final class Habit {
     /// When the habit was archived: off Check-In, the Log and the widgets, its history kept and
     /// listed in Settings. `nil` while it's tracked.
     var archivedAt: Date?
+    /// Whether a notification reminds the user of this habit on its scheduled weekdays.
+    var reminderEnabled: Bool = false
+    /// When the reminder rings, in minutes after local midnight (540 is 09:00). Kept while the
+    /// reminder is off, so turning it back on brings back the same time.
+    var reminderMinute: Int = 540
     @Relationship(deleteRule: .cascade, inverse: \CheckIn.habit) var checkIns: [CheckIn]?
 
     init(name: String, sortOrder: Int, createdAt: Date = .now) {
