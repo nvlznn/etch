@@ -142,6 +142,8 @@ struct HabitEditorSheet: View {
                 Text("Reminder")
                     .font(.headline)
             }
+            // The app's white tint would make the track as white as the knob, hiding it.
+            .tint(Graphite.rest)
             .onChange(of: reminderEnabled) { _, enabled in
                 guard enabled else { return }
                 focus = nil
